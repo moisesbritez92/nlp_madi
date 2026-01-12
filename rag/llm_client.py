@@ -9,6 +9,10 @@ import requests
 import os
 from typing import List, Dict, Optional, Tuple
 import time
+from dotenv import load_dotenv
+
+# Cargar variables de entorno desde .env
+load_dotenv()
 
 
 class LLMClient:

@@ -19,11 +19,41 @@ from rag.llm_client import LLMClient, get_default_llm_config
 from rag.data_loader import get_demo_corpus, load_corpus, corpus_stats, normalize_corpus
 from rag.prompts import build_rag_messages, format_prompt_for_display, get_fallback_response
 
+
+# ============================================
+# PDF Text Extraction
+# ============================================
+def extract_text_from_pdf(pdf_bytes: bytes) -> str:
+    """
+    Extract text from a PDF file.
+    
+    Args:
+        pdf_bytes: PDF file content as bytes
+        
+    Returns:
+        Extracted text as string
+    """
+    try:
+        import fitz  # PyMuPDF
+        
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        text_parts = []
+        
+        for page_num in range(len(doc)):
+            page = doc[page_num]
+            text_parts.append(page.get_text())
+        
+        doc.close()
+        return "\n\n".join(text_parts)
+        
+    except ImportError:
+        raise ImportError("PyMuPDF not installed. Run: pip install pymupdf")
+
 # ============================================
 # Page Configuration
 # ============================================
 st.set_page_config(
-    page_title="🔍 RAG Search",
+    page_title="RAG Search",
     page_icon="🔍",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -75,7 +105,7 @@ def render_sidebar():
     
     corpus_option = st.sidebar.radio(
         "Select corpus source:",
-        ["Demo Corpus (50 docs)", "Upload JSON file"],
+        ["Demo Corpus (50 docs)", "Upload files"],
         key="corpus_option"
     )
     
@@ -87,30 +117,52 @@ def render_sidebar():
         corpus_source = "demo"
         st.sidebar.success(f"✅ Demo corpus loaded ({len(corpus)} docs)")
     else:
-        uploaded_file = st.sidebar.file_uploader(
-            "Upload corpus file:",
-            type=["json", "jsonl", "txt"],
-            help="JSON dict or list of documents"
+        uploaded_files = st.sidebar.file_uploader(
+            "Upload corpus files:",
+            type=["json", "jsonl", "txt", "pdf"],
+            help="JSON, JSONL, TXT or PDF files (multiple allowed)",
+            accept_multiple_files=True
         )
         
-        if uploaded_file:
+        if uploaded_files:
             try:
                 import json
-                content = uploaded_file.read().decode("utf-8")
+                corpus = {}
+                file_names = []
                 
-                if uploaded_file.name.endswith(".json"):
-                    data = json.loads(content)
-                    corpus = normalize_corpus(data)
-                elif uploaded_file.name.endswith(".jsonl"):
-                    docs = [json.loads(line) for line in content.strip().split("\n") if line]
-                    corpus = normalize_corpus(docs)
-                else:  # .txt
-                    corpus = {"doc1": {"title": uploaded_file.name, "text": content}}
+                for idx, uploaded_file in enumerate(uploaded_files):
+                    if uploaded_file.name.endswith(".pdf"):
+                        # Extract text from PDF
+                        pdf_bytes = uploaded_file.read()
+                        content = extract_text_from_pdf(pdf_bytes)
+                        doc_id = f"doc_{idx+1}"
+                        corpus[doc_id] = {"title": uploaded_file.name, "text": content}
+                        file_names.append(uploaded_file.name)
+                    else:
+                        content = uploaded_file.read().decode("utf-8")
+                        
+                        if uploaded_file.name.endswith(".json"):
+                            data = json.loads(content)
+                            normalized = normalize_corpus(data)
+                            # Merge with offset to avoid key collisions
+                            for key, value in normalized.items():
+                                corpus[f"doc_{len(corpus)+1}"] = value
+                        elif uploaded_file.name.endswith(".jsonl"):
+                            docs = [json.loads(line) for line in content.strip().split("\n") if line]
+                            normalized = normalize_corpus(docs)
+                            for key, value in normalized.items():
+                                corpus[f"doc_{len(corpus)+1}"] = value
+                        else:  # .txt
+                            doc_id = f"doc_{idx+1}"
+                            corpus[doc_id] = {"title": uploaded_file.name, "text": content}
+                        file_names.append(uploaded_file.name)
                 
-                corpus_source = uploaded_file.name
-                st.sidebar.success(f"✅ Loaded {len(corpus)} documents")
+                corpus_source = ", ".join(file_names[:3]) + ("..." if len(file_names) > 3 else "")
+                st.sidebar.success(f"✅ Loaded {len(corpus)} documents from {len(uploaded_files)} files")
+            except ImportError as e:
+                st.sidebar.error(f"❌ {e}")
             except Exception as e:
-                st.sidebar.error(f"❌ Error loading file: {e}")
+                st.sidebar.error(f"❌ Error loading files: {e}")
     
     # Show corpus stats
     if corpus:
@@ -193,7 +245,7 @@ def render_sidebar():
         )
         llm_model = st.sidebar.selectbox(
             "Model:",
-            ["gpt-3.5-turbo", "gpt-4", "gpt-4-turbo"],
+            ["gpt-4o-mini", "gpt-4", "gpt-4-turbo"],
             help="OpenAI model to use"
         )
         llm_config = {
