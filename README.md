@@ -749,4 +749,4 @@ Si encuentras problemas no cubiertos en esta guía:
 
 > **Última actualización**: Diciembre 2025  
 > **Versión**: 1.0
-# nlp_madi
+# MADI
